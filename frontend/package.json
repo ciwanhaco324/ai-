@@ -1,0 +1,74 @@
+{
+  "name": "crypto-ai-trader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-powered Cryptocurrency Spot & Futures Trading Terminal",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:electron": "tsc -p tsconfig.electron.json && vite build",
+    "electron:preview": "npm run build:electron && electron .",
+    "dist:mac": "npm run build:electron && electron-builder --mac dmg --arm64"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "lightweight-charts": "^4.2.1",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  },
+  "build": {
+    "appId": "com.cryptoaitrader.terminal",
+    "productName": "Crypto AI Trader",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!models_cache/**"
+        ]
+      },
+      {
+        "from": "../cloud-trainer/models",
+        "to": "cloud-trainer/models",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.finance",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    }
+  }
+}

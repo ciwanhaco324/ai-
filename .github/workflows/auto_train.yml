@@ -1,0 +1,58 @@
+name: 24/7 Cloud AI Model Auto-Trainer
+
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  train-and-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install cloud-trainer dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r cloud-trainer/requirements.txt
+
+      - name: Run LightGBM multi-coin chronological training
+        run: |
+          python cloud-trainer/train.py
+
+      - name: Commit and push updated model artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add cloud-trainer/models/lgbm_crypto_model.joblib cloud-trainer/models/model_meta.json cloud-trainer/models/train_log.txt
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore(ai): auto-retrain LightGBM model [skip ci]"
+            git push
+          fi
+
+      - name: Upload latest-model GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-model
+          name: Latest Cloud AI Model
+          body: "Automated 4-hour LightGBM retraining artifacts for Crypto AI Trader."
+          files: |
+            cloud-trainer/models/lgbm_crypto_model.joblib
+            cloud-trainer/models/model_meta.json
+            cloud-trainer/models/train_log.txt
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

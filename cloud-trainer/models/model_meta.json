@@ -1,0 +1,22 @@
+{
+  "model_version": "v2026.12.09.0908",
+  "last_trained_at": "2026-12-09T09:07:59.298103+00:00",
+  "trained_symbols": [
+    "BTC/USDT",
+    "ETH/USDT",
+    "SOL/USDT",
+    "BNB/USDT",
+    "XRP/USDT"
+  ],
+  "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+  ],
+  "val_accuracy": 84.01,
+  "sample_count": 48960,
+  "analyzed_candles_total": 50000,
+  "model_size_kb": 167.93,
+  "data_source": "demo_fallback"
+}
