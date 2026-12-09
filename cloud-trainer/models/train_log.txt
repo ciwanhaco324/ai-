@@ -1,4 +1,4 @@
-[2026-12-09T09:51:58.025103+00:00] Starting Crypto AI cloud training pipeline (target=2500/tf)...
+[2026-12-09T13:29:02.952507+00:00] Starting Crypto AI cloud training pipeline (target=2500/tf)...
   Binance fetch unavailable for BTC/USDT (15m): binance GET https://api.binance.com/api/v3/exchangeInfo 451  {
   "code": 0,
   "msg": "Service unavailable from a restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms. Please contact customer service if you believe you received this message in error."
@@ -79,4 +79,4 @@
   "code": 0,
   "msg": "Service unavailable from a restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms. Please contact customer service if you believe you received this message in error."
 } -> synthetic fallback (2500)
-Training complete: version=v2026.12.09.0952, candles=50000, samples=48960, val_accuracy=84.01%, model_size_kb=167.93KB, source=demo_fallback
+Training complete: version=v2026.12.09.1329, candles=50000, samples=48960, val_accuracy=84.01%, model_size_kb=167.93KB, source=demo_fallback
