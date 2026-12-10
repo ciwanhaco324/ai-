@@ -1,6 +1,6 @@
 {
-  "model_version": "v2026.12.10.0541",
-  "last_trained_at": "2026-12-10T05:41:51.562786+00:00",
+  "model_version": "v2026.12.10.1001",
+  "last_trained_at": "2026-12-10T10:01:03.632759+00:00",
   "trained_symbols": [
     "BTC/USDT",
     "ETH/USDT",
