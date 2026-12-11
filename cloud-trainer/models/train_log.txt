@@ -1,4 +1,4 @@
-[2026-12-11T15:23:57.683543+00:00] Starting Crypto AI training (full daily cycle history)...
+[2026-12-11T17:23:02.721551+00:00] Starting Crypto AI training (full daily cycle history)...
   Loaded 2499 candles for BTC/USDT (15m) since 2026-11-15
   Loaded 2499 candles for BTC/USDT (1h) since 2026-08-29
   Loaded 2499 candles for BTC/USDT (4h) since 2025-10-21
@@ -19,4 +19,4 @@
   Loaded 2499 candles for XRP/USDT (1h) since 2026-08-29
   Loaded 2499 candles for XRP/USDT (4h) since 2025-10-21
   Loaded 3143 candles for XRP/USDT (1d) since 2018-05-04
-Training complete: version=v2026.12.11.1524, history_start=2011-09-27, samples=54340, val_accuracy=51.93% {'15m': 54.01, '1h': 51.41, '4h': 52.63, '1d': 50.34}, model_size_kb=169.73KB
+Training complete: version=v2026.12.11.1723, history_start=2011-09-27, samples=54340, val_accuracy=51.94% {'15m': 53.32, '1h': 52.59, '4h': 52.22, '1d': 50.34}, model_size_kb=170.83KB
