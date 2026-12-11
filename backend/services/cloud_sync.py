@@ -56,12 +56,23 @@ class CloudModelManager:
             self.sync_message = f"모델 로드 실패 ({source_label}): {exc}"
             return False
 
+    @staticmethod
+    def _is_synthetic(directory: Path) -> bool:
+        try:
+            meta = json.loads((directory / "model_meta.json").read_text(encoding="utf-8"))
+            return meta.get("data_source") == "demo_fallback"
+        except (OSError, ValueError):
+            return False
+
     def load_best_available(self) -> None:
         cache_model = DOWNLOADED_MODELS_DIR / "lgbm_crypto_model.joblib"
         local_model = CLOUD_MODELS_DIR / "lgbm_crypto_model.joblib"
 
+        # 합성(데모) 시세로 학습된 모델은 정확도가 부풀려져 있으므로 적용하지 않는다
+        use_cache = cache_model.exists() and not self._is_synthetic(DOWNLOADED_MODELS_DIR)
+
         # Pick newer between cache and cloud-trainer/models
-        if cache_model.exists() and local_model.exists():
+        if use_cache and local_model.exists():
             if cache_model.stat().st_mtime >= local_model.stat().st_mtime:
                 if self._load_from_dir(DOWNLOADED_MODELS_DIR, "github"):
                     self.sync_message = "GitHub 동기화 캐시 모델을 적용했습니다."
@@ -70,7 +81,7 @@ class CloudModelManager:
                 self.sync_message = "로컬 cloud-trainer 학습 모델을 적용했습니다."
                 return
 
-        if cache_model.exists() and self._load_from_dir(DOWNLOADED_MODELS_DIR, "github"):
+        if use_cache and self._load_from_dir(DOWNLOADED_MODELS_DIR, "github"):
             self.sync_message = "GitHub 동기화 캐시 모델을 적용했습니다."
             return
 
@@ -124,6 +135,9 @@ class CloudModelManager:
                             (DOWNLOADED_MODELS_DIR / "model_meta.json").write_bytes(meta_resp.content)
 
                         self.load_best_available()
+                        if self._is_synthetic(DOWNLOADED_MODELS_DIR):
+                            last_err = f"{label}: 합성 데이터로 학습된 모델이라 적용하지 않음"
+                            continue
                         self.sync_message = f"{label}에서 최신 클라우드 모델을 동기화했습니다."
                         return {
                             "synced": True,

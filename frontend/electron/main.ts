@@ -8,6 +8,8 @@ let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess | null = null;
 const BACKEND_PORT = 8000;
 
+app.commandLine.appendSwitch("no-sandbox");
+
 function getSettingsPath(): string {
   return path.join(app.getPath("userData"), "crypto-ai-trader-settings.json");
 }
@@ -87,6 +89,10 @@ function startBackend(): void {
   if (backendProcess) return;
   const backendDir = resolveBackendDir();
   const pythonBin = resolvePythonExecutable(backendDir);
+  const bundledSitePackages = path.join(backendDir, "site-packages");
+  const extraPythonPath = fs.existsSync(bundledSitePackages)
+    ? [bundledSitePackages, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter)
+    : process.env.PYTHONPATH;
 
   backendProcess = spawn(
     pythonBin,
@@ -94,7 +100,12 @@ function startBackend(): void {
     {
       cwd: backendDir,
       stdio: "pipe",
-      env: { ...process.env },
+      env: {
+        ...process.env,
+        ...(extraPythonPath ? { PYTHONPATH: extraPythonPath } : {}),
+        PYTHONDONTWRITEBYTECODE: "1",
+        CRYPTO_AI_DATA_DIR: app.getPath("userData"),
+      },
     }
   );
 

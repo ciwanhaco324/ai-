@@ -10,7 +10,9 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  PauseCircle,
   ShieldAlert,
+  ShieldCheck,
   Target,
 } from "lucide-react";
 import { AnalysisResponse } from "../types/trading";
@@ -38,8 +40,17 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   }
 
   const { prediction, indicators, signal, market_info, market_type } = analysis;
-  const isBullish = prediction.up_probability >= 50;
+  const stance =
+    prediction.stance ??
+    (prediction.up_probability >= 58
+      ? "BULLISH"
+      : prediction.up_probability <= 42
+        ? "BEARISH"
+        : "NEUTRAL");
+  const isBullish = stance === "BULLISH";
+  const isBearish = stance === "BEARISH";
   const isLongSignal = signal.direction === "LONG";
+  const isWaitSignal = signal.direction === "WAIT";
   const formatPeriodDate = (iso: string) => {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
@@ -54,22 +65,31 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     <div className="flex flex-col gap-3">
       {/* 1. AI 상승/하락 확률 게이지 & 근거 지표 카드 */}
       <section className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
             <Gauge className="h-4 w-4 text-cyan-400" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               AI 상승 / 하락 확률 예측
             </h2>
           </div>
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-              prediction.cloud_model_used
-                ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-slate-800 text-slate-300"
-            }`}
-          >
-            {prediction.cloud_model_used ? "클라우드+실시간 앙상블" : "패턴+실시간 LGBM"}
-          </span>
+          <div className="flex items-center gap-1">
+            <span
+              data-testid="conservative-ai-badge"
+              className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              보수적 AI 모드
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                prediction.cloud_model_used
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-slate-800 text-slate-300"
+              }`}
+            >
+              {prediction.cloud_model_used ? "클라우드+실시간" : "패턴+실시간"}
+            </span>
+          </div>
         </div>
 
         {/* Visual Dual Probability Gauge */}
@@ -86,15 +106,19 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
                   isBullish
                     ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-rose-500/15 text-rose-300"
+                    : isBearish
+                      ? "bg-rose-500/15 text-rose-300"
+                      : "bg-amber-500/15 text-amber-300"
                 }`}
               >
                 {isBullish ? (
                   <ArrowUpRight className="h-3.5 w-3.5" />
-                ) : (
+                ) : isBearish ? (
                   <ArrowDownRight className="h-3.5 w-3.5" />
+                ) : (
+                  <PauseCircle className="h-3.5 w-3.5" />
                 )}
-                {isBullish ? "상승 우세" : "하락 우세"}
+                {isBullish ? "상승 우세" : isBearish ? "하락 우세" : "관망 · 중립 대기"}
               </span>
             </div>
             <div className="text-right">
@@ -283,6 +307,30 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               </div>
             </div>
 
+            {prediction.explanation.historical_match && analysis.cycle_context && (
+              <div
+                data-testid="historical-match"
+                className="rounded-lg border border-violet-500/25 bg-violet-950/20 p-2.5 leading-relaxed text-violet-100"
+              >
+                <div className="font-bold text-violet-300">과거 유사 구간과 당시 사건 (BTC 일봉)</div>
+                <p className="mt-0.5">{prediction.explanation.historical_match}</p>
+                <ul className="mt-1.5 space-y-0.5 text-[10px] text-violet-200/80">
+                  {analysis.cycle_context.similar_periods.map((p) => (
+                    <li key={p.start}>
+                      {p.start} ~ {p.end} · 유사도 {p.similarity.toFixed(2)} · 이후{" "}
+                      {analysis.cycle_context!.horizon_days}일{" "}
+                      {p.forward_return_pct >= 0 ? "+" : ""}
+                      {p.forward_return_pct.toFixed(1)}%{p.event ? ` · ${p.event.title}` : ""}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5 text-[10px] text-violet-200/80">
+                  전체 사이클 모델 5일 상승 확률 {analysis.cycle_context.up_pct.toFixed(1)}% (검증 정확도{" "}
+                  {analysis.cycle_context.val_accuracy.toFixed(1)}%)
+                </p>
+              </div>
+            )}
+
             <div className="rounded-lg border border-slate-800 bg-[#0b0f19] p-2.5 text-[11px] leading-relaxed text-slate-300">
               <span className="font-semibold text-cyan-300">모델 앙상블 근거: </span>
               {prediction.explanation.model_reasoning}
@@ -329,13 +377,16 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         <div className="mb-3 flex items-center justify-between rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-2">
           <div className="flex items-center gap-2">
             <span
+              data-testid="signal-direction-badge"
               className={`rounded-md px-2.5 py-1 text-xs font-black ${
-                isLongSignal
-                  ? "bg-emerald-500/20 text-emerald-300"
-                  : "bg-rose-500/20 text-rose-300"
+                isWaitSignal
+                  ? "bg-amber-500/20 text-amber-300"
+                  : isLongSignal
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : "bg-rose-500/20 text-rose-300"
               }`}
             >
-              {signal.direction} 추천
+              {isWaitSignal ? "관망 (WAIT) 권장" : `${signal.direction} 추천`}
             </span>
             <span className="text-xs text-slate-300">신뢰도: {signal.confidence}</span>
           </div>
@@ -350,7 +401,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         {/* Entry / TP / SL */}
         <div className="mb-3 grid grid-cols-3 gap-2 text-center text-xs">
           <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/20 p-2">
-            <div className="text-[10px] text-cyan-300">추천 진입가</div>
+            <div className="text-[10px] text-cyan-300">
+              {isWaitSignal ? "보수적 대기 기준가" : "보수적 추천 진입가"}
+            </div>
             <div className="mt-0.5 font-mono font-bold text-slate-100">
               ${formatPrice(signal.entry_price)}
             </div>

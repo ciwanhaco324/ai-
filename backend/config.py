@@ -4,9 +4,20 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
 CLOUD_MODELS_DIR = PROJECT_ROOT / "cloud-trainer" / "models"
-DOWNLOADED_MODELS_DIR = BASE_DIR / "models_cache"
+_DATA_DIR = os.getenv("CRYPTO_AI_DATA_DIR")
+# 쓰기 가능한 데이터 경로: 패키징 앱은 userData, 개발 환경은 backend/data
+DATA_DIR = Path(_DATA_DIR) if _DATA_DIR else (BASE_DIR / "data")
+CANDLES_DB_PATH = DATA_DIR / "candles.db"
+COACHING_DB_PATH = DATA_DIR / "coaching.db"
+BTC_EVENTS_PATH = BASE_DIR / "data" / "btc_events.json"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DOWNLOADED_MODELS_DIR = (Path(_DATA_DIR) / "models_cache") if _DATA_DIR else (BASE_DIR / "models_cache")
 
-CLOUD_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+if not CLOUD_MODELS_DIR.exists():
+    try:
+        CLOUD_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
 DOWNLOADED_MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_GITHUB_REPO = os.getenv("CRYPTO_AI_CLOUD_REPO", "crypto-ai-trader/cloud-models")

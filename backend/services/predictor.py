@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from statistics import NormalDist
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.metrics import accuracy_score
 from sklearn.metrics.pairwise import cosine_similarity
+
+from services.btc_events import causal_event_flag
 
 FEATURE_COLUMNS = [
     "ret_1",
@@ -26,10 +29,14 @@ FEATURE_COLUMNS = [
     "body_pct",
     "upper_wick_pct",
     "lower_wick_pct",
+    "event_flag",
+    "vol_spike",
 ]
 
+_model_cache: Dict[Tuple[str, str, str], Tuple[Any, Any, float]] = {}
 
-def build_feature_frame(df: pd.DataFrame) -> pd.DataFrame:
+
+def build_feature_frame(df: pd.DataFrame, tf_seconds: int) -> pd.DataFrame:
     close = df["close"].astype(float)
     open_ = df["open"].astype(float)
     high = df["high"].astype(float)
@@ -55,6 +62,11 @@ def build_feature_frame(df: pd.DataFrame) -> pd.DataFrame:
     feats["upper_wick_pct"] = (high - np.maximum(open_, close)) / candle_range
     feats["lower_wick_pct"] = (np.minimum(open_, close) - low) / candle_range
 
+    feats["event_flag"] = causal_event_flag(df["timestamp"], tf_seconds)
+    # 직전 20봉 변동성(현재 봉 제외) 대비 이번 봉 변동 배수
+    base_vol = feats["ret_1"].rolling(20).std().shift(1)
+    feats["vol_spike"] = (feats["ret_1"].abs() / base_vol.replace(0.0, np.nan)).clip(0.0, 8.0)
+
     return feats.replace([np.inf, -np.inf], np.nan).fillna(0.0).astype(np.float32)
 
 
@@ -71,6 +83,7 @@ def _pattern_similarity_search(
             "pattern_up_count": 0,
             "pattern_avg_return_pct": 0.0,
             "matched_count": 0,
+            "periods": [],
         }
 
     close = df["close"].astype(float).values
@@ -99,10 +112,9 @@ def _pattern_similarity_search(
             ]
         )
         vectors.append(vec)
-        fwd = (close[end_idx + horizon] - close[end_idx - 1]) / max(close[end_idx - 1], 1e-8)
+        fwd = (close[end_idx - 1 + horizon] - close[end_idx - 1]) / max(close[end_idx - 1], 1e-8)
         forward_returns.append(float(fwd))
 
-    # Current latest window
     c_start = len(df) - window
     c_r = ret[c_start:]
     c_std = np.std(c_r) or 1e-5
@@ -131,7 +143,25 @@ def _pattern_similarity_search(
     hit_rate = float(np.mean(top_fwds > 0) * 100.0) if majority_is_up else float(np.mean(top_fwds <= 0) * 100.0)
     avg_ret_pct = float(np.mean(top_fwds) * 100.0)
 
+    # 하루 차이로 겹치는 구간은 하나만 남기고 유사도 순으로 정리
+    ts = df["timestamp"].astype(int).values
+    periods: List[Dict[str, Any]] = []
+    used: List[int] = []
+    for i in top_indices:
+        if any(abs(int(i) - u) < window for u in used):
+            continue
+        used.append(int(i))
+        periods.append(
+            {
+                "start": int(ts[i]),
+                "end": int(ts[i + window - 1]),
+                "similarity": round(float(sims[i]), 3),
+                "forward_return_pct": round(forward_returns[i] * 100.0, 2),
+            }
+        )
+
     return {
+        "periods": periods,
         "pattern_up_prob": round(weighted_up_prob, 4),
         "pattern_hit_rate": round(hit_rate, 1),
         "pattern_up_count": up_count,
@@ -140,18 +170,148 @@ def _pattern_similarity_search(
     }
 
 
+def _new_classifier() -> LGBMClassifier:
+    return LGBMClassifier(
+        n_estimators=110,
+        learning_rate=0.05,
+        max_depth=4,
+        num_leaves=15,
+        min_child_samples=15,
+        subsample=0.85,
+        colsample_bytree=0.85,
+        random_state=42,
+        verbose=-1,
+        n_jobs=1,
+    )
+
+
+def fit_local_model(
+    df: pd.DataFrame, horizon: int, cache_key: Tuple[str, str, str], tf_seconds: int
+) -> Tuple[float, float]:
+    """시간순으로만 학습·검증해 (상승 확률, 검증 정확도)를 반환한다.
+
+    df 전체(일봉·주봉은 2011년~현재 전체 사이클)를 쓰며, 새 캔들이 생길 때만 재학습한다.
+    """
+    feats = build_feature_frame(df, tf_seconds)[FEATURE_COLUMNS]
+    stamp = (int(df["timestamp"].iloc[0]), int(df["timestamp"].iloc[-1]), horizon)
+
+    cached = _model_cache.get(cache_key)
+    if cached is None or cached[0] != stamp:
+        close = df["close"].astype(float)
+        future_close = close.shift(-horizon)
+        target = (future_close > close).astype(int)
+        valid = (df.index >= 30) & future_close.notna()
+        X_all, y_all = feats.loc[valid], target.loc[valid]
+
+        model, accuracy = None, 52.0
+        if len(X_all) >= 80:
+            split_idx = int(len(X_all) * 0.8)
+            # 학습 구간 끝의 라벨이 검증 구간을 내다보지 않도록 horizon만큼 비운다
+            train_end = max(30, split_idx - horizon)
+            y_train = y_all.iloc[:train_end]
+            X_val, y_val = X_all.iloc[split_idx:], y_all.iloc[split_idx:]
+            if y_train.nunique() >= 2 and len(X_val) >= 15:
+                clf = _new_classifier().fit(X_all.iloc[:train_end], y_train)
+                accuracy = round(float(accuracy_score(y_val, clf.predict(X_val)) * 100.0), 1)
+                model = _new_classifier().fit(X_all, y_all)
+        cached = (stamp, model, accuracy)
+        if len(_model_cache) >= 64:
+            _model_cache.pop(next(iter(_model_cache)), None)
+        _model_cache[cache_key] = cached
+
+    _, model, accuracy = cached
+    up_prob = float(model.predict_proba(feats.iloc[[-1]])[0][1]) if model is not None else 0.5
+    return up_prob, accuracy
+
+
+def build_forecast(
+    df: pd.DataFrame,
+    up_probability_pct: float,
+    auto_levels: Dict[str, List[Dict[str, Any]]],
+    tf_seconds: int,
+    steps: int = 24,
+) -> List[Dict[str, float]]:
+    """다음 steps개 캔들의 예상 중심선과 약 68% 가격 범위.
+
+    캔들당 변동성은 최근 로그수익률 표준편차와 ATR을 평균해 쓰고, 중심선은
+    'P(상승)=AI 확률'이 되도록 기울인다. 지지/저항을 넘는 부분은 강도에 비례해 눌러 준다.
+    """
+    close = df["close"].astype(float)
+    price = float(close.iloc[-1])
+    if price <= 0 or len(df) < 20:
+        return []
+    ret_std = float(np.log(close).diff().tail(60).std())
+    atr = float(df["atr"].iloc[-1]) if pd.notna(df["atr"].iloc[-1]) else price * 0.01
+    # ATR은 일중 범위라 종가 변동 표준편차로 환산 (정규 가정 시 약 1.6배)
+    candidates = [x for x in (ret_std, atr / price / 1.6) if np.isfinite(x) and x > 0]
+    sigma = float(np.clip(np.mean(candidates), 1e-5, 0.25)) if candidates else 0.01
+    tilt = NormalDist().inv_cdf(float(np.clip(up_probability_pct / 100.0, 0.05, 0.95)))
+
+    def dampen(value: float) -> float:
+        side = "resistance" if value > price else "support"
+        for lvl in sorted(auto_levels.get(side, []), key=lambda x: abs(x["price"] - price)):
+            level = float(lvl["price"])
+            beyond = value > level if side == "resistance" else value < level
+            if beyond:
+                value = level + (value - level) * (1.0 - 0.4 * float(lvl["strength"]) / 100.0)
+        return value
+
+    last_ts = int(df["timestamp"].iloc[-1])
+    out: List[Dict[str, float]] = []
+    for i in range(1, steps + 1):
+        spread = sigma * np.sqrt(i)
+        mid = price * float(np.exp(tilt * spread))
+        upper = price * float(np.exp((tilt + 1.0) * spread))
+        lower = price * float(np.exp((tilt - 1.0) * spread))
+        m = dampen(mid)
+        out.append(
+            {
+                "time": last_ts + i * tf_seconds,
+                "upper": max(dampen(upper), m),
+                "mid": m,
+                "lower": min(dampen(lower), m),
+            }
+        )
+    return out
+
+
+def _cycle_text(cycle: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not cycle or not cycle.get("similar_periods"):
+        return None
+    head = (
+        f"BTC {cycle['period_start'][:4]}년~현재 일봉 {cycle['sample_count']:,}개 중 "
+    )
+    match = cycle.get("event_match")
+    if match:
+        e = match["event"]
+        return head + (
+            f"현재 흐름과 닮은 {match['start']}~{match['end']} 구간(유사도 {match['similarity']:.2f})은 "
+            f"'{e['title']}'({e['date']}, {e['price_impact_pct']:+.1f}%) 시기와 겹칩니다. "
+            f"당시 이후 {cycle['horizon_days']}일 수익률은 {match['forward_return_pct']:+.1f}%였습니다."
+        )
+    top = cycle["similar_periods"][0]
+    return head + (
+        f"가장 닮은 구간은 {top['start']}~{top['end']}(유사도 {top['similarity']:.2f})이며 주요 사건과는 겹치지 않았고, "
+        f"이후 {cycle['horizon_days']}일 수익률은 {top['forward_return_pct']:+.1f}%였습니다."
+    )
+
+
 def _build_explanation(
     symbol: str,
     timeframe: str,
     analyzed_candles: int,
     up_pct: float,
     down_pct: float,
+    stance: str,
+    shrink: float,
+    models_disagree: bool,
     pattern_res: Dict[str, Any],
     local_lgbm_up_pct: float,
     cloud_lgbm_up_pct: Optional[float],
     val_accuracy: float,
     indicators_summary: Optional[Dict[str, Any]],
     futures_info: Optional[Dict[str, Any]],
+    cycle_context: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     bullish_factors: List[str] = []
     bearish_factors: List[str] = []
@@ -172,7 +332,7 @@ def _build_explanation(
             )
         else:
             bullish_factors.append(
-                f"유사 패턴 {p_cnt}구간 중 상승 비율 {p_up_pct:.1f}%로 횡보·방향 탐색"
+                f"유사 패턴 {p_cnt}구간 중 상승 비율 {p_up_pct:.1f}%로 방향성 혼조"
             )
 
     if local_lgbm_up_pct >= 54.0:
@@ -194,6 +354,16 @@ def _build_explanation(
                 f"클라우드 다중 코인 학습 모델은 하락({100.0 - cloud_lgbm_up_pct:.1f}%) 경계"
             )
 
+    if models_disagree:
+        bearish_factors.append(
+            "패턴·실시간·클라우드 모델 간 방향 의견이 엇갈려 보수적 중립 수축(shrink=0.55)을 강화했습니다"
+        )
+
+    if val_accuracy < 55.0:
+        bearish_factors.append(
+            f"최근 시간순 검증 정확도({val_accuracy:.1f}%)가 55% 미만이어서 확률 신뢰도를 보수적으로 하향 보정했습니다"
+        )
+
     if indicators_summary:
         rsi = float(indicators_summary["rsi"])
         ema20 = float(indicators_summary["ema20"])
@@ -207,7 +377,7 @@ def _build_explanation(
         if rsi <= 35.0:
             bullish_factors.append(f"RSI(14)가 {rsi:.1f} 과매도 인접 구간으로 반발 매수세 유입 가능")
         elif rsi >= 68.0:
-            bearish_factors.append(f"RSI(14)가 {rsi:.1f} 과매수 경계 구간으로 단기 차익 매물 부담")
+            bearish_factors.append(f"RSI(14)가 {rsi:.1f} 과매수 경계 구간으로 추격 매수 리스크 증가")
         elif rsi >= 50.0:
             bullish_factors.append(f"RSI(14) {rsi:.1f}로 중립 이상 매수 모멘텀 유지")
         else:
@@ -234,7 +404,7 @@ def _build_explanation(
             bullish_factors.append(f"볼린저밴드 하단({bb_pct:.1f}%) 지지권 도달로 기술적 반등 여력")
 
         if vol_ratio >= 1.35:
-            if up_pct >= 50.0:
+            if up_pct >= 58.0:
                 bullish_factors.append(f"최근 거래량이 20봉 평균 대비 {vol_ratio:.2f}배로 매수 수급 동반")
             else:
                 bearish_factors.append(f"최근 거래량이 20봉 평균 대비 {vol_ratio:.2f}배로 변동성 확대 주의")
@@ -247,35 +417,40 @@ def _build_explanation(
             bullish_factors.append(f"선물 펀딩비 {fr:.4f}% 숏 쏠림 — 숏 스퀴즈 반등 촉매 가능")
 
     if not bullish_factors:
-        bullish_factors.append("뚜렷한 단기 상승 촉매가 제한적이어서 지지선 확인 후 대응 권장")
+        bullish_factors.append("뚜렷한 단기 상승 촉매가 부족해 보수적 관망 또는 지지선 확인 후 진입 권장")
     if not bearish_factors:
-        bearish_factors.append("단기 과열 신호는 약하나 손절가(SL) 준수를 통한 리스크 관리 필요")
+        bearish_factors.append("단기 과열 신호는 약하나 보수적 손절가(SL) 준수 필수")
 
-    if up_pct >= 55.0:
-        stance = f"상승 확률 {up_pct:.1f}%로 상승 우세"
-    elif down_pct >= 55.0:
-        stance = f"하락 확률 {down_pct:.1f}%로 하락 우세"
+    if stance == "BULLISH":
+        stance_text = f"상승 확률 {up_pct:.1f}% (보수적 진입 임계치 58% 이상)로 상승 우세"
+    elif stance == "BEARISH":
+        stance_text = f"하락 확률 {down_pct:.1f}% (보수적 진입 임계치 58% 이상)로 하락 우세"
     else:
-        stance = f"상승 {up_pct:.1f}% vs 하락 {down_pct:.1f}%의 방향 탐색(혼조) 구간"
+        stance_text = (
+            f"상승 {up_pct:.1f}% vs 하락 {down_pct:.1f}%로 보수적 관망 구간(42%~58% 중립)입니다. "
+            "확실한 우위가 확보될 때까지 성급한 진입을 자제하는 편이 안전합니다"
+        )
 
     summary = (
-        f"현재 {symbol}({timeframe})은 과거 {analyzed_candles:,}개 캔들 전체 구간을 시간순으로 학습한 결과 {stance}입니다. "
-        f"과거 유사 패턴 {p_cnt}개 구간 적중률은 {pattern_res['pattern_hit_rate']:.1f}%이며, "
-        f"최근 구간 비누설(shuffle=False) 검증 정확도는 {val_accuracy:.1f}%입니다."
+        f"[보수적 AI 판정] {symbol}({timeframe}) 과거 {analyzed_candles:,}개 캔들을 시간순 분석한 결과 {stance_text}. "
+        f"(유사 패턴 적중률 {pattern_res['pattern_hit_rate']:.1f}%, 비누설 검증 정확도 {val_accuracy:.1f}%)"
     )
 
+    agree_text = "세부 모델 간 방향 의견 불일치로 추가 보수화(shrink=0.55)" if models_disagree else (
+        f"모델 과신 억제를 위한 중립 수축(shrink={shrink:.2f}, 최종 범위 20%~80%) 적용"
+    )
     if cloud_lgbm_up_pct is not None:
         model_reasoning = (
-            f"코사인 유사도 패턴 검색(상승 {p_up_pct:.1f}%, 비중 40%) + "
-            f"현재 종목 과거 {analyzed_candles:,}봉 실시간 시간순 LightGBM(상승 {local_lgbm_up_pct:.1f}%, 비중 35%) + "
-            f"클라우드 다중 코인 학습 LightGBM(상승 {cloud_lgbm_up_pct:.1f}%, 비중 25%)을 앙상블해 "
-            f"최종 상승 확률 {up_pct:.1f}%를 산출했습니다."
+            f"코사인 유사도 패턴(상승 {p_up_pct:.1f}%, 40%) + "
+            f"실시간 {analyzed_candles:,}봉 LightGBM(상승 {local_lgbm_up_pct:.1f}%, 35%) + "
+            f"클라우드 다중 코인 LightGBM(상승 {cloud_lgbm_up_pct:.1f}%, 25%) 원시 앙상블 후, "
+            f"{agree_text}하여 최종 상승 {up_pct:.1f}% / 하락 {down_pct:.1f}%로 보정했습니다. (58% 이상일 때만 우세 판정)"
         )
     else:
         model_reasoning = (
-            f"코사인 유사도 패턴 검색(상승 {p_up_pct:.1f}%, 비중 45%)과 "
-            f"현재 종목 과거 {analyzed_candles:,}봉 실시간 시간순 LightGBM(상승 {local_lgbm_up_pct:.1f}%, 비중 55%)을 결합해 "
-            f"최종 상승 확률 {up_pct:.1f}%를 산출했습니다."
+            f"코사인 유사도 패턴(상승 {p_up_pct:.1f}%, 45%)과 "
+            f"실시간 {analyzed_candles:,}봉 LightGBM(상승 {local_lgbm_up_pct:.1f}%, 55%) 원시 앙상블 후, "
+            f"{agree_text}하여 최종 상승 {up_pct:.1f}% / 하락 {down_pct:.1f}%로 보정했습니다. (58% 이상일 때만 우세 판정)"
         )
 
     return {
@@ -283,6 +458,7 @@ def _build_explanation(
         "bullish_factors": bullish_factors[:5],
         "bearish_factors": bearish_factors[:5],
         "model_reasoning": model_reasoning,
+        "historical_match": _cycle_text(cycle_context),
     }
 
 
@@ -294,67 +470,15 @@ def predict_direction(
     timeframe: str = "15m",
     indicators_summary: Optional[Dict[str, Any]] = None,
     futures_info: Optional[Dict[str, Any]] = None,
+    market_type: str = "spot",
+    tf_seconds: int = 900,
+    cycle_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    feats = build_feature_frame(df)
-    close = df["close"].astype(float)
+    feats = build_feature_frame(df, tf_seconds)
+    local_up_prob, val_accuracy = fit_local_model(
+        df, horizon, (market_type, symbol, timeframe), tf_seconds
+    )
 
-    # Target: price goes up after `horizon` candles
-    future_close = close.shift(-horizon)
-    target = (future_close > close).astype(int)
-
-    # Valid rows with known future target (drop initial warmup 30 rows and last `horizon` rows)
-    valid_mask = (df.index >= 30) & future_close.notna()
-    X_all = feats.loc[valid_mask, FEATURE_COLUMNS]
-    y_all = target.loc[valid_mask]
-
-    local_up_prob = 0.5
-    val_accuracy = 52.0
-
-    if len(X_all) >= 80:
-        # Strictly chronological split (shuffle=False) with purge gap of `horizon` candles
-        split_idx = int(len(X_all) * 0.8)
-        train_end = max(30, split_idx - horizon)
-        X_train = X_all.iloc[:train_end]
-        y_train = y_all.iloc[:train_end]
-        X_val = X_all.iloc[split_idx:]
-        y_val = y_all.iloc[split_idx:]
-
-        if y_train.nunique() >= 2 and len(X_val) >= 15:
-            clf = LGBMClassifier(
-                n_estimators=110,
-                learning_rate=0.05,
-                max_depth=4,
-                num_leaves=15,
-                min_child_samples=15,
-                subsample=0.85,
-                colsample_bytree=0.85,
-                random_state=42,
-                verbose=-1,
-                n_jobs=1,
-            )
-            clf.fit(X_train, y_train)
-            val_preds = clf.predict(X_val)
-            val_accuracy = round(float(accuracy_score(y_val, val_preds) * 100.0), 1)
-
-            # Refit on all labeled historical candles up to len - horizon for live inference
-            full_clf = LGBMClassifier(
-                n_estimators=110,
-                learning_rate=0.05,
-                max_depth=4,
-                num_leaves=15,
-                min_child_samples=15,
-                subsample=0.85,
-                colsample_bytree=0.85,
-                random_state=42,
-                verbose=-1,
-                n_jobs=1,
-            )
-            if y_all.nunique() >= 2:
-                full_clf.fit(X_all, y_all)
-                latest_X = feats.iloc[[-1]][FEATURE_COLUMNS]
-                local_up_prob = float(full_clf.predict_proba(latest_X)[0][1])
-
-    # Cloud pre-trained LightGBM model inference (if available)
     cloud_up_prob = None
     cloud_used = False
     if cloud_model_bundle is not None and cloud_model_bundle.get("model") is not None:
@@ -368,18 +492,34 @@ def predict_direction(
             cloud_used = False
             cloud_up_prob = None
 
-    # Cosine similarity top-30 historical pattern search across all collected candles
     pattern_res = _pattern_similarity_search(df, window=16, horizon=horizon, top_k=30)
     pattern_prob = pattern_res["pattern_up_prob"]
 
     if cloud_used and cloud_up_prob is not None:
-        combined_up = 0.40 * pattern_prob + 0.35 * local_up_prob + 0.25 * cloud_up_prob
+        raw_combined = 0.40 * pattern_prob + 0.35 * local_up_prob + 0.25 * cloud_up_prob
+        sub_probs = [pattern_prob, local_up_prob, cloud_up_prob]
     else:
-        combined_up = 0.45 * pattern_prob + 0.55 * local_up_prob
+        raw_combined = 0.45 * pattern_prob + 0.55 * local_up_prob
+        sub_probs = [pattern_prob, local_up_prob]
 
-    combined_up = float(np.clip(combined_up, 0.05, 0.95))
-    up_pct = round(combined_up * 100.0, 1)
+    # Conservative Calibration / Shrinkage toward neutral 0.50
+    has_bull = any(p > 0.52 for p in sub_probs)
+    has_bear = any(p < 0.48 for p in sub_probs)
+    models_disagree = has_bull and has_bear
+
+    shrink = 0.55 if (val_accuracy < 55.0 or models_disagree) else 0.70
+    calibrated_up = 0.5 + (raw_combined - 0.5) * shrink
+    calibrated_up = float(np.clip(calibrated_up, 0.20, 0.80))
+
+    up_pct = round(calibrated_up * 100.0, 1)
     down_pct = round(100.0 - up_pct, 1)
+
+    if up_pct >= 58.0:
+        stance = "BULLISH"
+    elif up_pct <= 42.0:
+        stance = "BEARISH"
+    else:
+        stance = "NEUTRAL"
 
     analyzed_candles = int(len(df))
     start_ts = int(df["timestamp"].iloc[0]) if len(df) > 0 else 0
@@ -396,17 +536,23 @@ def predict_direction(
         analyzed_candles=analyzed_candles,
         up_pct=up_pct,
         down_pct=down_pct,
+        stance=stance,
+        shrink=shrink,
+        models_disagree=models_disagree,
         pattern_res=pattern_res,
         local_lgbm_up_pct=local_lgbm_up_pct,
         cloud_lgbm_up_pct=cloud_lgbm_up_pct,
         val_accuracy=val_accuracy,
         indicators_summary=indicators_summary,
         futures_info=futures_info,
+        cycle_context=cycle_context,
     )
 
     return {
         "up_probability": up_pct,
         "down_probability": down_pct,
+        "stance": stance,
+        "conservative_mode": True,
         "pattern_hit_rate": pattern_res["pattern_hit_rate"],
         "pattern_avg_return_pct": pattern_res["pattern_avg_return_pct"],
         "matched_patterns": pattern_res["matched_count"],

@@ -3,22 +3,20 @@ from __future__ import annotations
 import hashlib
 import math
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import ccxt
 import numpy as np
 import pandas as pd
 
 from config import DEFAULT_TOP_SYMBOLS
-
-TIMEFRAME_SECONDS = {
-    "1m": 60,
-    "5m": 300,
-    "15m": 900,
-    "1h": 3600,
-    "4h": 14400,
-    "1d": 86400,
-}
+from services.candle_store import (
+    TIMEFRAME_SECONDS,
+    candle_store,
+    get_exchange as _create_exchange,
+    load_full_daily,
+    resample_weekly,
+)
 
 BASE_PRICES: Dict[str, float] = {
     "BTC/USDT": 96500.0,
@@ -54,24 +52,6 @@ def _approx_base_price(symbol: str) -> float:
         return BASE_PRICES[symbol]
     seed = _symbol_seed(symbol)
     return round(1.5 + (seed % 18000) / 100.0, 4)
-
-
-def _create_exchange(market_type: str) -> ccxt.Exchange:
-    if market_type == "future":
-        return ccxt.binanceusdm(
-            {
-                "enableRateLimit": True,
-                "timeout": 8000,
-                "options": {"defaultType": "future"},
-            }
-        )
-    return ccxt.binance(
-        {
-            "enableRateLimit": True,
-            "timeout": 8000,
-            "options": {"defaultType": "spot"},
-        }
-    )
 
 
 def _normalize_usdt_symbol(raw_symbol: str) -> str:
@@ -141,6 +121,7 @@ def _generate_demo_ohlcv(
         "1h": 0.0095,
         "4h": 0.017,
         "1d": 0.028,
+        "1w": 0.06,
     }.get(timeframe, 0.006)
 
     t = np.linspace(0, 6.5 * math.pi, limit)
@@ -275,52 +256,6 @@ def get_top_markets(
         }
 
 
-def _fetch_paginated_ohlcv(
-    exchange: ccxt.Exchange,
-    ccxt_symbol: str,
-    timeframe: str,
-    target_limit: int = 1500,
-) -> List[List[float]]:
-    tf_sec = TIMEFRAME_SECONDS.get(timeframe, 900)
-    tf_ms = tf_sec * 1000
-    now_ms = int(time.time() * 1000)
-    # Start from target_limit candles ago (Binance returns earliest listing date if older)
-    since_ms = now_ms - (target_limit + 5) * tf_ms
-
-    collected: List[List[float]] = []
-    seen_ts = set()
-    cursor = since_ms
-    max_pages = max(2, (target_limit // 1000) + 2)
-
-    for _ in range(max_pages):
-        batch = exchange.fetch_ohlcv(
-            ccxt_symbol,
-            timeframe=timeframe,
-            since=cursor,
-            limit=1000,
-        )
-        if not batch:
-            break
-        added = 0
-        for row in batch:
-            ts = int(row[0])
-            if ts not in seen_ts:
-                seen_ts.add(ts)
-                collected.append(row)
-                added += 1
-        last_ts = int(batch[-1][0])
-        if len(batch) < 1000 or added == 0 or last_ts >= now_ms - tf_ms:
-            break
-        cursor = last_ts + tf_ms
-        if len(collected) >= target_limit:
-            break
-
-    collected.sort(key=lambda r: r[0])
-    if len(collected) > target_limit:
-        collected = collected[-target_limit:]
-    return collected
-
-
 def fetch_ohlcv_and_futures(
     symbol: str,
     market_type: str = "spot",
@@ -335,20 +270,23 @@ def fetch_ohlcv_and_futures(
 
     try:
         exchange = _create_exchange(market_type)
-        raw_ohlcv = _fetch_paginated_ohlcv(
-            exchange=exchange,
-            ccxt_symbol=ccxt_symbol,
-            timeframe=timeframe,
-            target_limit=limit,
-        )
-        if not raw_ohlcv:
+        notice: Optional[str] = None
+        if timeframe in ("1d", "1w"):
+            # 일봉·주봉은 상장일(BTC는 2011년)부터 전체 사이클을 사용
+            df, notice = load_full_daily(norm_symbol, market_type, ccxt_symbol, exchange)
+            if timeframe == "1w":
+                df = resample_weekly(df)
+        else:
+            series = (market_type, norm_symbol, timeframe)
+            try:
+                candle_store.sync(exchange, ccxt_symbol, series, limit=limit)
+            except Exception as sync_exc:
+                if candle_store.bounds(series)[1] is None:
+                    raise
+                notice = f"실시간 갱신 실패로 저장된 캔들을 표시합니다: {sync_exc}"
+            df = candle_store.read(series, limit=limit)
+        if df.empty:
             raise RuntimeError(f"No OHLCV returned for {ccxt_symbol}")
-
-        df = pd.DataFrame(
-            raw_ohlcv,
-            columns=["timestamp", "open", "high", "low", "close", "volume"],
-        )
-        df["timestamp"] = (df["timestamp"] / 1000).astype(int)
 
         ticker_info: Dict[str, Any] = {}
         try:
@@ -410,7 +348,7 @@ def fetch_ohlcv_and_futures(
             "is_demo": False,
             "df": df,
             "market_info": futures_info,
-            "error": None,
+            "error": notice,
         }
     except Exception as exc:
         if not fallback_on_network_error:

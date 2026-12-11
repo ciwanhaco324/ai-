@@ -7,3 +7,5 @@ frontend/dist/
 frontend/dist-electron/
 frontend/release/
 *.log
+backend/data/*.db*
+backend/data/*.corrupt

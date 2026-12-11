@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Cloud, Eye, EyeOff, KeyRound, Save, X } from "lucide-react";
 import { AppSettings } from "../types/trading";
+import { GEMINI_MODELS } from "../utils/gemini";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -90,9 +91,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="w-full rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (빠른 분석 추천)</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro (심층 추론)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

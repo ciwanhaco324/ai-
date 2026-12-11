@@ -29,6 +29,8 @@ interface TopControlBarProps {
   onStylePresetChange: (style: TradingStyle) => void;
   timeframe: Timeframe;
   onTimeframeChange: (tf: Timeframe) => void;
+  fullHistory: boolean;
+  onSelectFullHistory: () => void;
   autoRefresh: AutoRefreshInterval;
   onAutoRefreshChange: (sec: AutoRefreshInterval) => void;
   lastUpdatedAt: Date | null;
@@ -53,6 +55,8 @@ const STYLE_OPTIONS: {
   { id: "swing", label: "스윙", timeframes: ["4h", "1d"] },
 ];
 
+const FULL_TIMEFRAMES: Timeframe[] = ["1d", "1w"];
+
 export const TopControlBar: React.FC<TopControlBarProps> = ({
   marketType,
   onMarketTypeChange,
@@ -64,6 +68,8 @@ export const TopControlBar: React.FC<TopControlBarProps> = ({
   onStylePresetChange,
   timeframe,
   onTimeframeChange,
+  fullHistory,
+  onSelectFullHistory,
   autoRefresh,
   onAutoRefreshChange,
   lastUpdatedAt,
@@ -116,7 +122,7 @@ export const TopControlBar: React.FC<TopControlBarProps> = ({
           </div>
           <div className="hidden sm:block">
             <div className="text-xs font-bold tracking-tight text-slate-100">
-              Crypto AI Trader
+              돈벌자
             </div>
             <div className="flex items-center gap-1 text-[10px] text-slate-400">
               <span
@@ -241,7 +247,7 @@ export const TopControlBar: React.FC<TopControlBarProps> = ({
               type="button"
               onClick={() => onStylePresetChange(opt.id)}
               className={`rounded-md px-2.5 py-1 font-medium transition ${
-                stylePreset === opt.id
+                !fullHistory && stylePreset === opt.id
                   ? "bg-slate-700 text-white"
                   : "text-slate-400 hover:text-slate-200"
               }`}
@@ -251,9 +257,25 @@ export const TopControlBar: React.FC<TopControlBarProps> = ({
           ))}
         </div>
 
+        {/* Full history (listing date ~ now) */}
+        <button
+          type="button"
+          data-testid="full-history-btn"
+          onClick={onSelectFullHistory}
+          aria-pressed={fullHistory}
+          title="상장일부터 현재까지 전체 기간 (BTC는 2011년부터)"
+          className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+            fullHistory
+              ? "border-violet-400 bg-violet-500 text-slate-950"
+              : "border-slate-700/80 bg-[#0b0f19] text-slate-300 hover:border-violet-500/60"
+          }`}
+        >
+          전체 기간 (ALL)
+        </button>
+
         {/* Timeframes for selected style */}
         <div className="flex rounded-lg border border-slate-700/80 bg-[#0b0f19] p-0.5 text-xs">
-          {currentStyleObj.timeframes.map((tf) => (
+          {(fullHistory ? FULL_TIMEFRAMES : currentStyleObj.timeframes).map((tf) => (
             <button
               key={tf}
               type="button"

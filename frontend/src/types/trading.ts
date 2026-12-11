@@ -1,6 +1,6 @@
 export type MarketType = "spot" | "future";
 export type TradingStyle = "scalping" | "day" | "swing";
-export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w";
 export type AutoRefreshInterval = 0 | 5 | 15 | 30 | 60;
 export type OrderType = "maker" | "taker";
 export type DrawingTool = "none" | "horizontal" | "trendline" | "marker";
@@ -65,11 +65,14 @@ export interface PredictionExplanation {
   bullish_factors: string[];
   bearish_factors: string[];
   model_reasoning: string;
+  historical_match: string | null;
 }
 
 export interface PredictionResult {
   up_probability: number;
   down_probability: number;
+  stance: "BULLISH" | "BEARISH" | "NEUTRAL";
+  conservative_mode: boolean;
   pattern_hit_rate: number;
   pattern_avg_return_pct: number;
   matched_patterns: number;
@@ -87,7 +90,7 @@ export interface PredictionResult {
 }
 
 export interface TradeSignal {
-  direction: "LONG" | "SHORT";
+  direction: "LONG" | "SHORT" | "WAIT";
   confidence: string;
   entry_price: number;
   take_profit_1: number;
@@ -112,6 +115,72 @@ export interface CloudStatus {
   sync_message: string;
 }
 
+export interface AutoLevel {
+  price: number;
+  touches: number;
+  strength: number;
+}
+
+export interface AutoLevels {
+  support: AutoLevel[];
+  resistance: AutoLevel[];
+}
+
+export interface ForecastPoint {
+  time: number;
+  upper: number;
+  mid: number;
+  lower: number;
+}
+
+export interface BtcEvent {
+  date: string;
+  time: number;
+  title: string;
+  type: "surge" | "crash";
+  price_impact_pct: number;
+  category: string;
+  summary: string;
+}
+
+export interface SimilarPeriod {
+  start: string;
+  end: string;
+  similarity: number;
+  forward_return_pct: number;
+  event: BtcEvent | null;
+}
+
+export interface CycleContext {
+  sample_count: number;
+  period_start: string;
+  period_end: string;
+  up_pct: number;
+  val_accuracy: number;
+  horizon_days: number;
+  similar_periods: SimilarPeriod[];
+  event_match: SimilarPeriod | null;
+}
+
+export interface CoachingAnalysis {
+  stats: {
+    total: number;
+    win_rate: number;
+    avg_rr: number | null;
+    total_pnl: number;
+    total_fee: number;
+    avg_leverage: number;
+    long_count: number;
+    long_win_rate: number | null;
+    short_count: number;
+    short_win_rate: number | null;
+  };
+  hash: string;
+  csv: string;
+  local_report: string | null;
+  cached: { report: string; created_at: string } | null;
+}
+
 export interface AnalysisResponse {
   symbol: string;
   market_type: MarketType;
@@ -122,6 +191,9 @@ export interface AnalysisResponse {
   indicators: IndicatorsSummary;
   prediction: PredictionResult;
   signal: TradeSignal;
+  auto_levels: AutoLevels;
+  forecast: ForecastPoint[];
+  cycle_context: CycleContext | null;
   cloud_status: CloudStatus;
   candles: CandlePoint[];
 }
@@ -179,7 +251,57 @@ export interface SimulationOverlay {
   enabled: boolean;
   direction: "LONG" | "SHORT";
   entryPrice: number;
+  entryTime: number | null;
+  tpPrice: number | null;
+  slPrice: number | null;
   liquidationPrice: number | null;
+}
+
+export interface ActiveSimPosition {
+  id: string;
+  symbol: string;
+  marketType: MarketType;
+  direction: "LONG" | "SHORT";
+  entryPrice: number;
+  entryTime: number | null;
+  leverage: number;
+  marginUsdt: number;
+  feeRatePct: number;
+  tpPrice: number | null;
+  slPrice: number | null;
+  openedAt: string;
+  openedAtMs: number;
+  entryRsi: number | null;
+  entryAiUp: number | null;
+}
+
+export interface TradeJournalEntry {
+  id: string;
+  symbol: string;
+  marketType: MarketType;
+  direction: "LONG" | "SHORT";
+  entryPrice: number;
+  exitPrice: number;
+  leverage: number;
+  marginUsdt: number;
+  roundtripFee: number;
+  netPnl: number;
+  netRoePct: number;
+  closedAt: string;
+  // 이전 버전에서 기록된 거래에는 없을 수 있음
+  entryRsi?: number | null;
+  entryAiUp?: number | null;
+  holdMinutes?: number;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  marketType: MarketType;
+  targetPrice: number;
+  condition: "above" | "below";
+  triggered: boolean;
+  createdAt: string;
 }
 
 declare global {

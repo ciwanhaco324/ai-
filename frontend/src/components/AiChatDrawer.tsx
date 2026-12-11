@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { GoogleGenAI } from "@google/genai";
 import { KeyRound, Send, Sparkles, X } from "lucide-react";
 import { AnalysisResponse, AppSettings } from "../types/trading";
+import { callGemini, GeminiTurn } from "../utils/gemini";
 import { formatCompactUsd, formatPrice } from "../utils/format";
 
 interface AiChatDrawerProps {
@@ -16,6 +16,46 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  isError?: boolean;
+}
+
+const MAX_HISTORY_TURNS = 4;
+const CHAT_SYSTEM =
+  "암호화폐 차트·리스크 관리 코치. 아래 Key=Value 실시간 데이터를 근거로 한국어로 초보자도 이해하게 간결·객관적으로 답하라. 투자 권유가 아닌 참고 정보이며 손절·리스크 관리를 함께 언급하라.";
+
+/** 토큰 절약을 위한 Key=Value 컨텍스트 */
+function compactContext(a: AnalysisResponse): string {
+  const { indicators: i, prediction: p, signal: s, market_info: m } = a;
+  const n = (v: number) => Number(v.toPrecision(6));
+  const levels = (xs: { price: number }[]) => xs.slice(0, 3).map((x) => n(x.price)).join("/");
+  const last = a.forecast[a.forecast.length - 1];
+  const match = a.cycle_context?.event_match;
+  const pairs = [
+    `sym=${a.symbol} mkt=${a.market_type} tf=${a.timeframe} px=${n(i.price)} chg24=${m.change_24h_pct}%`,
+    `ema20=${n(i.ema20)} ema50=${n(i.ema50)} ema200=${n(i.ema200)} rsi=${i.rsi} macd_h=${n(i.macd_hist)} bb=${i.bb_pct}% vol=${i.vol_ratio}x`,
+    m.funding_rate_pct !== null ? `fund=${m.funding_rate_pct}% oi=${m.open_interest_value ?? "NA"}` : "",
+    `up=${p.up_probability}% stance=${p.stance} val_acc=${p.recent_val_accuracy}% pat_hit=${p.pattern_hit_rate}%`,
+    `sig=${s.direction} entry=${n(s.entry_price)} tp=${n(s.take_profit_1)} sl=${n(s.stop_loss)}`,
+    `sup=${levels(a.auto_levels.support)} res=${levels(a.auto_levels.resistance)}`,
+    last ? `fc${a.forecast.length}=${n(last.lower)}~${n(last.upper)}` : "",
+    match?.event
+      ? `btc_similar=${match.start}~${match.end} sim=${match.similarity} event=${match.event.title}(${match.event.date},${match.event.price_impact_pct}%) after5d=${match.forward_return_pct}%`
+      : "",
+  ];
+  return pairs.filter(Boolean).join("\n");
+}
+
+/** 오류 답변을 뺀 최근 질문·답변 쌍만 대화 기록으로 보낸다 */
+function recentTurns(messages: ChatMessage[]): GeminiTurn[] {
+  const turns: GeminiTurn[] = [];
+  for (let k = 0; k + 1 < messages.length; k += 1) {
+    const q = messages[k];
+    const a = messages[k + 1];
+    if (q.role === "user" && a.role === "assistant" && !a.isError) {
+      turns.push({ role: "user", text: q.text }, { role: "model", text: a.text });
+    }
+  }
+  return turns.slice(-MAX_HISTORY_TURNS * 2);
 }
 
 const STARTER_PROMPTS = [
@@ -62,6 +102,7 @@ export const AiChatDrawer: React.FC<AiChatDrawerProps> = ({
         {
           id: `a-${Date.now() + 1}`,
           role: "assistant",
+          isError: true,
           text: "Gemini API 키가 아직 설정되지 않았습니다. 우측 상단 [설정] 아이콘에서 API 키를 입력해 주세요.",
         },
       ]);
@@ -79,30 +120,14 @@ export const AiChatDrawer: React.FC<AiChatDrawerProps> = ({
     setIsSending(true);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: settings.geminiApiKey.trim() });
-      const systemContext = analysis
-        ? `당신은 암호화폐 차트 및 리스크 관리 전문 AI 코치입니다. 아래 실시간 터미널 데이터를 근거로 초보자도 이해하기 쉽게 한국어로 간결하고 객관적으로 답변하세요. (투자 권유가 아닌 분석 참고 정보임을 전제하고 손절·리스크 관리를 함께 강조하세요.)
-[현재 터미널 컨텍스트]
-- 종목/마켓/타임프레임: ${analysis.symbol} / ${analysis.market_type} / ${analysis.timeframe}
-- 현재가: $${analysis.indicators.price} (24h 변화율: ${analysis.market_info.change_24h_pct}%)
-- EMA 추세: ${analysis.indicators.ema_trend} (EMA20=${analysis.indicators.ema20.toFixed(4)}, EMA50=${analysis.indicators.ema50.toFixed(4)}, EMA200=${analysis.indicators.ema200.toFixed(4)})
-- RSI(14): ${analysis.indicators.rsi} (${analysis.indicators.rsi_status})
-- MACD: ${analysis.indicators.macd_status} (hist=${analysis.indicators.macd_hist})
-- 볼린저밴드 위치: ${analysis.indicators.bb_pct}% (${analysis.indicators.bb_status})
-- 선물 펀딩비: ${analysis.market_info.funding_rate_pct ?? "N/A"}%, 미결제약정: ${analysis.market_info.open_interest_value ?? "N/A"}
-- AI 예측: 상승 ${analysis.prediction.up_probability}% / 하락 ${analysis.prediction.down_probability}% (유사패턴 적중률 ${analysis.prediction.pattern_hit_rate}%, 최근 검증 정확도 ${analysis.prediction.recent_val_accuracy}%)
-- 추천 타점: ${analysis.signal.direction}, 진입가 $${analysis.signal.entry_price}, 1차 익절 $${analysis.signal.take_profit_1}, 손절 $${analysis.signal.stop_loss}, 손익비 ${analysis.signal.risk_reward_ratio}`
-        : "현재 차트 컨텍스트를 불러오는 중입니다.";
-
-      const response = await ai.models.generateContent({
-        model: settings.geminiModel || "gemini-2.5-flash",
-        contents: trimmed,
-        config: {
-          systemInstruction: systemContext,
-        },
+      const { text, truncated } = await callGemini({
+        apiKey: settings.geminiApiKey.trim(),
+        model: settings.geminiModel,
+        system: `${CHAT_SYSTEM}\n${analysis ? compactContext(analysis) : "chart=loading"}`,
+        turns: [...recentTurns(messages), { role: "user", text: trimmed }],
+        maxOutputTokens: 600,
       });
-
-      const replyText = response.text ?? "응답을 생성하지 못했습니다.";
+      const replyText = truncated ? `${text}\n\n(답변 길이 제한으로 여기까지 표시됩니다.)` : text;
       setMessages((prev) => [
         ...prev,
         { id: `a-${Date.now()}`, role: "assistant", text: replyText },
@@ -114,6 +139,7 @@ export const AiChatDrawer: React.FC<AiChatDrawerProps> = ({
         {
           id: `a-${Date.now()}`,
           role: "assistant",
+          isError: true,
           text: `Gemini API 호출 중 오류가 발생했습니다: ${errMsg}`,
         },
       ]);

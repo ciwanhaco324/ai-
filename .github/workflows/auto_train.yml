@@ -28,6 +28,9 @@ jobs:
           pip install -r cloud-trainer/requirements.txt
 
       - name: Run LightGBM multi-coin chronological training
+        env:
+          # GitHub 러너(미국)에서는 api.binance.com이 차단될 수 있어 공개 시세 미러 사용
+          BINANCE_PUBLIC_API: https://data-api.binance.vision/api/v3
         run: |
           python cloud-trainer/train.py
 
