@@ -1,6 +1,6 @@
 {
-  "model_version": "v2026.12.15.1332",
-  "last_trained_at": "2026-12-15T13:32:11.858394+00:00",
+  "model_version": "v2026.12.15.1722",
+  "last_trained_at": "2026-12-15T17:22:02.396350+00:00",
   "trained_symbols": [
     "BTC/USDT",
     "ETH/USDT",
@@ -14,16 +14,16 @@
     "4h",
     "1d"
   ],
-  "val_accuracy": 50.95,
+  "val_accuracy": 50.96,
   "val_accuracy_by_timeframe": {
-    "15m": 50.22,
-    "1h": 50.63,
-    "4h": 52.1,
+    "15m": 49.16,
+    "1h": 51.65,
+    "4h": 52.18,
     "1d": 50.87
   },
   "history_start": "2011-09-27",
   "sample_count": 54360,
   "analyzed_candles_total": 55280,
-  "model_size_kb": 169.35,
+  "model_size_kb": 168.67,
   "data_source": "binance+bitstamp"
 }
