@@ -1,22 +1,22 @@
-[2026-12-20T00:43:27.111328+00:00] Starting Crypto AI training (full daily cycle history)...
-  Loaded 2499 candles for BTC/USDT (15m) since 2026-11-23
-  Loaded 2499 candles for BTC/USDT (1h) since 2026-09-06
+[2026-12-20T04:36:45.648351+00:00] Starting Crypto AI training (full daily cycle history)...
+  Loaded 2499 candles for BTC/USDT (15m) since 2026-11-24
+  Loaded 2499 candles for BTC/USDT (1h) since 2026-09-07
   Loaded 2499 candles for BTC/USDT (4h) since 2025-10-29
   Loaded 5603 candles for BTC/USDT (1d) since 2011-08-18
-  Loaded 2499 candles for ETH/USDT (15m) since 2026-11-23
-  Loaded 2499 candles for ETH/USDT (1h) since 2026-09-06
+  Loaded 2499 candles for ETH/USDT (15m) since 2026-11-24
+  Loaded 2499 candles for ETH/USDT (1h) since 2026-09-07
   Loaded 2499 candles for ETH/USDT (4h) since 2025-10-29
   Loaded 3412 candles for ETH/USDT (1d) since 2017-08-17
-  Loaded 2499 candles for SOL/USDT (15m) since 2026-11-23
-  Loaded 2499 candles for SOL/USDT (1h) since 2026-09-06
+  Loaded 2499 candles for SOL/USDT (15m) since 2026-11-24
+  Loaded 2499 candles for SOL/USDT (1h) since 2026-09-07
   Loaded 2499 candles for SOL/USDT (4h) since 2025-10-29
   Loaded 2322 candles for SOL/USDT (1d) since 2020-08-11
-  Loaded 2499 candles for BNB/USDT (15m) since 2026-11-23
-  Loaded 2499 candles for BNB/USDT (1h) since 2026-09-06
+  Loaded 2499 candles for BNB/USDT (15m) since 2026-11-24
+  Loaded 2499 candles for BNB/USDT (1h) since 2026-09-07
   Loaded 2499 candles for BNB/USDT (4h) since 2025-10-29
   Loaded 3331 candles for BNB/USDT (1d) since 2017-11-06
-  Loaded 2499 candles for XRP/USDT (15m) since 2026-11-23
-  Loaded 2499 candles for XRP/USDT (1h) since 2026-09-06
+  Loaded 2499 candles for XRP/USDT (15m) since 2026-11-24
+  Loaded 2499 candles for XRP/USDT (1h) since 2026-09-07
   Loaded 2499 candles for XRP/USDT (4h) since 2025-10-29
   Loaded 3152 candles for XRP/USDT (1d) since 2018-05-04
-Training complete: version=v2026.12.20.0043, history_start=2011-09-27, samples=54385, val_accuracy=48.64% {'15m': 46.11, '1h': 47.58, '4h': 50.31, '1d': 49.97}, model_size_kb=170.74KB
+Training complete: version=v2026.12.20.0436, history_start=2011-09-27, samples=54385, val_accuracy=49.65% {'15m': 49.04, '1h': 48.84, '4h': 50.59, '1d': 49.97}, model_size_kb=170.66KB
