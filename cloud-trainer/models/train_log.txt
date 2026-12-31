@@ -1,22 +1,22 @@
-[2026-12-30T20:40:08.600927+00:00] Starting Crypto AI training (full daily cycle history)...
-  Loaded 2499 candles for BTC/USDT (15m) since 2026-12-04
+[2026-12-31T00:47:37.481387+00:00] Starting Crypto AI training (full daily cycle history)...
+  Loaded 2499 candles for BTC/USDT (15m) since 2026-12-05
   Loaded 2499 candles for BTC/USDT (1h) since 2026-09-17
   Loaded 2499 candles for BTC/USDT (4h) since 2025-11-09
-  Loaded 5613 candles for BTC/USDT (1d) since 2011-08-18
-  Loaded 2499 candles for ETH/USDT (15m) since 2026-12-04
+  Loaded 5614 candles for BTC/USDT (1d) since 2011-08-18
+  Loaded 2499 candles for ETH/USDT (15m) since 2026-12-05
   Loaded 2499 candles for ETH/USDT (1h) since 2026-09-17
   Loaded 2499 candles for ETH/USDT (4h) since 2025-11-09
-  Loaded 3422 candles for ETH/USDT (1d) since 2017-08-17
-  Loaded 2499 candles for SOL/USDT (15m) since 2026-12-04
+  Loaded 3423 candles for ETH/USDT (1d) since 2017-08-17
+  Loaded 2499 candles for SOL/USDT (15m) since 2026-12-05
   Loaded 2499 candles for SOL/USDT (1h) since 2026-09-17
   Loaded 2499 candles for SOL/USDT (4h) since 2025-11-09
-  Loaded 2332 candles for SOL/USDT (1d) since 2020-08-11
-  Loaded 2499 candles for BNB/USDT (15m) since 2026-12-04
+  Loaded 2333 candles for SOL/USDT (1d) since 2020-08-11
+  Loaded 2499 candles for BNB/USDT (15m) since 2026-12-05
   Loaded 2499 candles for BNB/USDT (1h) since 2026-09-17
   Loaded 2499 candles for BNB/USDT (4h) since 2025-11-09
-  Loaded 3341 candles for BNB/USDT (1d) since 2017-11-06
-  Loaded 2499 candles for XRP/USDT (15m) since 2026-12-04
+  Loaded 3342 candles for BNB/USDT (1d) since 2017-11-06
+  Loaded 2499 candles for XRP/USDT (15m) since 2026-12-05
   Loaded 2499 candles for XRP/USDT (1h) since 2026-09-17
   Loaded 2499 candles for XRP/USDT (4h) since 2025-11-09
-  Loaded 3162 candles for XRP/USDT (1d) since 2018-05-04
-Training complete: version=v2026.12.30.2040, history_start=2011-09-27, samples=54435, val_accuracy=51.0% {'15m': 49.57, '1h': 49.16, '4h': 54.62, '1d': 50.74}, model_size_kb=167.37KB
+  Loaded 3163 candles for XRP/USDT (1d) since 2018-05-04
+Training complete: version=v2026.12.31.0047, history_start=2011-09-27, samples=54440, val_accuracy=50.88% {'15m': 50.18, '1h': 48.84, '4h': 54.09, '1d': 50.54}, model_size_kb=168.22KB
